@@ -13,7 +13,7 @@ async function decryptPhoto(item){let key=await get("meta","key"),data=await cry
 function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$("video").srcObject=null;}
 async function startCamera(){if(!navigator.mediaDevices?.getUserMedia){toast("HTTPSのSafariで開き、カメラ許可を確認してください");return;}stopCamera();try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});$("video").srcObject=stream;await $("video").play();$("cameraPlaceholder").classList.add("hidden");}catch(e){toast("カメラを起動できません。カメラ使用を許可してください");}}
 async function openCamera(){capturedBlob=null;$("previewArea").classList.add("hidden");$("cameraDialog").showModal();await startCamera();}
-async function capture(){let v=$("video");if(!v.videoWidth){toast("カメラ映像の準備ができていません");return;}let c=document.createElement("canvas");c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);c.toBlob(b=>{if(!b){toast("撮影に失敗しました");return;}capturedBlob=b;$("previewImage").src=URL.createObjectURL(b);$("previewArea").classList.remove("hidden");stopCamera();},"image/jpeg",.9);}
+async function capture(){let v=$("video");if(!v.videoWidth){toast("カメラ映像の準備ができていません");return;}let c=document.createElement("canvas");c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);let b=await new Promise(resolve=>c.toBlob(resolve,"image/jpeg",.9));if(!b){toast("撮影に失敗しました");return;}capturedBlob=b;try{$("previewImage").src=await mosaicData(b);$("previewArea").classList.remove("hidden");}catch(e){capturedBlob=null;toast("モザイク画像を作成できませんでした");console.error("モザイク生成エラー:",e);return;}stopCamera();}
 async function takePhoto(){let n=+$("selfTimer").value;$("takePhoto").disabled=true;if(n){$("cameraCount").classList.remove("hidden");for(let i=n;i>0;i--){$("cameraCount").textContent=i;await new Promise(r=>setTimeout(r,1000));}}$("cameraCount").classList.add("hidden");await capture();$("takePhoto").disabled=false;}
 async function savePhoto(){if(!capturedBlob)return;try{let photo=await encryptPhoto(capturedBlob);photo.sessionId=null;await put("photos",photo);capturedBlob=null;$("photoStatus").textContent="写真を1枚保存済み";$("photoStatus").dataset.saved="yes";$("startTimer").disabled=false;$("startTimer").textContent="タイマーを開始";$("cameraDialog").close();toast("写真を暗号化してアプリ内に保存しました");}catch(e){console.error("写真保存エラー:",e);toast("写真を保存できませんでした："+(e?.message||"原因不明"));}}
 async function startTimer(){let ms=duration();if(ms<=0)return toast("1分以上の時間を設定してください");if($("photoStatus").dataset.saved!=="yes")return toast("先に写真を撮影・保存してください");if(await get("meta","session"))return toast("すでにタイマーがあります");let now=Date.now(),sessionId=crypto.randomUUID?crypto.randomUUID():String(now);let photos=await all("photos");for(let p of photos){if(!p.sessionId){p.sessionId=sessionId;await put("photos",p);}}await put("meta",{id:sessionId,startAt:now,releaseAt:now+ms,initialDuration:ms,history:[]},"session");await render();toast("新しいタイマーを開始しました");}
@@ -25,7 +25,7 @@ let ids=photos.filter(p=>p.sessionId===session.id).map(p=>p.id);
 archives.unshift({...session,completedAt:session.releaseAt,photoIds:ids});
 await put("meta",archives,"archives");await del("meta","session");
 }
-async function render(){
+async function render(updateArchives=true){
 let s=await get("meta","session"),photos=await all("photos"),now=Date.now();
 if(s&&!s.id){s.id=crypto.randomUUID?crypto.randomUUID():String(s.startAt);for(let p of photos){if(!p.sessionId){p.sessionId=s.id;await put("photos",p);}}await put("meta",s,"session");}
 if(s&&now>=s.releaseAt){await archiveCompletedSession(s,photos);s=null;photos=await all("photos");}
@@ -40,7 +40,7 @@ $("photoStatus").textContent=hasPendingPhoto?`写真を${pendingPhotos.length}�
 $("photoStatus").dataset.saved=hasPendingPhoto?"yes":"";
 $("startTimer").disabled=!hasPendingPhoto;
 $("startTimer").textContent=hasPendingPhoto?"タイマーを開始":"写真を撮影してから開始";
-await renderArchives();return;
+if(updateArchives)await renderArchives();return;
 }
 $("setupPanel").classList.add("hidden");$("calendarPanel").classList.remove("hidden");
 let unlocked=now>=s.releaseAt;$("statusPill").textContent=unlocked?"解除済み":"ロック中";$("statusPill").className="status "+(unlocked?"unlocked":"active");
@@ -51,7 +51,7 @@ $("progressBar").style.width=`${Math.min(100,Math.max(0,(1-remain/Math.max(1,s.r
 $("lockedPhotoPanel").classList.toggle("hidden",unlocked);if(!unlocked){let p=photos.find(x=>x.sessionId===s.id);if(p?.mosaic)$("lockedMosaic").src=p.mosaic;}
 renderCalendar(s);$("historyPanel").classList.toggle("hidden",!s.history.length);
 $("historyList").innerHTML=s.history.map(x=>`<div class="history-item"><span>${dateText(x.at)}</span><strong>+${human(x.added)}</strong></div>`).join("");
-$("galleryPanel").classList.add("hidden");await renderArchives();
+$("galleryPanel").classList.add("hidden");if(updateArchives)await renderArchives();
 }
 async function renderArchives(){
 let archives=await get("meta","archives")||[],panel=$("archivePanel"),list=$("archiveList");panel.classList.toggle("hidden",!archives.length);list.innerHTML="";
@@ -66,4 +66,4 @@ card.append(title,meta,btn,gallery);list.append(card);
 function renderCalendar(s){let y=monthCursor.getFullYear(),m=monthCursor.getMonth(),first=new Date(y,m,1),last=new Date(y,m+1,0),a=new Date(s.startAt),b=new Date(s.releaseAt);a.setHours(0,0,0,0);b.setHours(0,0,0,0);$("monthLabel").textContent=`${y}年 ${m+1}月`;let names=["日","月","火","水","木","金","土"],html=names.map(n=>`<div class="day week">${n}</div>`).join("");for(let i=0;i<first.getDay();i++)html+='<div class="day"></div>';let today=new Date();today.setHours(0,0,0,0);for(let d=1;d<=last.getDate();d++){let date=new Date(y,m,d),t=date.getTime(),c="day";if(t>=a.getTime()&&t<=b.getTime())c+=" range";if(t===a.getTime())c+=" start";if(t===b.getTime())c+=" end";if(t===today.getTime())c+=" today";html+=`<div class="${c}">${d}</div>`;}$("calendar").innerHTML=html;}
 $("openCamera").onclick=openCamera;$("closeCamera").onclick=()=>{$("cameraDialog").close();stopCamera();};$("cameraDialog").addEventListener("close",stopCamera);$("takePhoto").onclick=takePhoto;$("savePhoto").onclick=savePhoto;$("retake").onclick=async()=>{$("previewArea").classList.add("hidden");await startCamera();};$("switchCamera").onclick=async()=>{facing=facing==="environment"?"user":"environment";await startCamera();};$("startTimer").onclick=startTimer;$("extendOpen").onclick=()=>$("extendDialog").showModal();$("closeExtend").onclick=()=>$("extendDialog").close();$("confirmExtend").onclick=extend;
 $("prevMonth").onclick=async()=>{monthCursor.setMonth(monthCursor.getMonth()-1);let s=await get("meta","session");if(s)renderCalendar(s);};$("nextMonth").onclick=async()=>{monthCursor.setMonth(monthCursor.getMonth()+1);let s=await get("meta","session");if(s)renderCalendar(s);};
-(async()=>{try{db=await openDB();if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});await render();setInterval(render,1000);}catch(e){toast("データベースを初期化できませんでした");console.error(e);}})();
+(async()=>{try{db=await openDB();if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});await render();setInterval(()=>render(false),1000);}catch(e){toast("データベースを初期化できませんでした");console.error(e);}})();
