@@ -15,7 +15,7 @@ async function startCamera(){if(!navigator.mediaDevices?.getUserMedia){toast("HT
 async function openCamera(){capturedBlob=null;$("previewArea").classList.add("hidden");$("cameraDialog").showModal();await startCamera();}
 async function capture(){let v=$("video");if(!v.videoWidth){toast("カメラ映像の準備ができていません");return;}let c=document.createElement("canvas");c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);c.toBlob(b=>{if(!b){toast("撮影に失敗しました");return;}capturedBlob=b;$("previewImage").src=URL.createObjectURL(b);$("previewArea").classList.remove("hidden");stopCamera();},"image/jpeg",.9);}
 async function takePhoto(){let n=+$("selfTimer").value;$("takePhoto").disabled=true;if(n){$("cameraCount").classList.remove("hidden");for(let i=n;i>0;i--){$("cameraCount").textContent=i;await new Promise(r=>setTimeout(r,1000));}}$("cameraCount").classList.add("hidden");await capture();$("takePhoto").disabled=false;}
-async function savePhoto(){if(!capturedBlob)return;try{let photo=await encryptPhoto(capturedBlob);photo.sessionId=null;await put("photos",photo);capturedBlob=null;$("photoStatus").textContent="写真を1枚保存済み";$("photoStatus").dataset.saved="yes";$("startTimer").disabled=false;$("startTimer").textContent="タイマーを開始";$("cameraDialog").close();toast("写真を暗号化してアプリ内に保存しました");}catch(e){toast("写真を保存できませんでした");}}
+async function savePhoto(){if(!capturedBlob)return;try{let photo=await encryptPhoto(capturedBlob);photo.sessionId=null;await put("photos",photo);capturedBlob=null;$("photoStatus").textContent="写真を1枚保存済み";$("photoStatus").dataset.saved="yes";$("startTimer").disabled=false;$("startTimer").textContent="タイマーを開始";$("cameraDialog").close();toast("写真を暗号化してアプリ内に保存しました");}catch(e){console.error("写真保存エラー:",e);toast("写真を保存できませんでした："+(e?.message||"原因不明"));}}
 async function startTimer(){let ms=duration();if(ms<=0)return toast("1分以上の時間を設定してください");if($("photoStatus").dataset.saved!=="yes")return toast("先に写真を撮影・保存してください");if(await get("meta","session"))return toast("すでにタイマーがあります");let now=Date.now(),sessionId=crypto.randomUUID?crypto.randomUUID():String(now);let photos=await all("photos");for(let p of photos){if(!p.sessionId){p.sessionId=sessionId;await put("photos",p);}}await put("meta",{id:sessionId,startAt:now,releaseAt:now+ms,initialDuration:ms,history:[]},"session");await render();toast("新しいタイマーを開始しました");}
 function human(ms){let m=Math.ceil(ms/60000),d=Math.floor(m/1440);m%=1440;let h=Math.floor(m/60);return `${d}日 ${h}時間 ${m%60}分`;}
 async function extend(){let ms=duration("add");if(ms<=0)return toast("追加する時間を入力してください");let s=await get("meta","session");if(!s||Date.now()>=s.releaseAt)return toast("延長できるタイマーがありません");s.releaseAt+=ms;s.history.push({at:Date.now(),added:ms});await put("meta",s,"session");$("extendDialog").close();render();toast("解除予定日時を延長しました");}
@@ -34,8 +34,12 @@ $("setupPanel").classList.remove("hidden");
 ["calendarPanel","galleryPanel","historyPanel","lockedPhotoPanel"].forEach(id=>$(id).classList.add("hidden"));
 $("countdown").textContent="--:--:--";$("releaseText").textContent="タイマーはまだ開始されていません";
 $("statusPill").textContent="未開始";$("statusPill").className="status";$("extendOpen").disabled=true;
-$("photoStatus").textContent="新しい写真を撮影してください";$("photoStatus").dataset.saved="";
-$("startTimer").disabled=true;$("startTimer").textContent="写真を撮影してから開始";
+let pendingPhotos=photos.filter(p=>!p.sessionId);
+let hasPendingPhoto=pendingPhotos.length>0;
+$("photoStatus").textContent=hasPendingPhoto?`写真を${pendingPhotos.length}枚保存済み`:"新しい写真を撮影してください";
+$("photoStatus").dataset.saved=hasPendingPhoto?"yes":"";
+$("startTimer").disabled=!hasPendingPhoto;
+$("startTimer").textContent=hasPendingPhoto?"タイマーを開始":"写真を撮影してから開始";
 await renderArchives();return;
 }
 $("setupPanel").classList.add("hidden");$("calendarPanel").classList.remove("hidden");
