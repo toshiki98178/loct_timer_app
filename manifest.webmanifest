@@ -1,0 +1,11 @@
+{
+  "name": "Lock Timer",
+  "short_name": "Lock Timer",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1017",
+  "theme_color": "#10131b",
+  "icons": []
+}
